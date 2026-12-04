@@ -35,7 +35,7 @@ static void busy_wait_ticks(uint32_t ticks) {
 }
 
 static void run_rr_worker(char label) {
-    uint8_t* buffer = (uint8_t*)kmalloc(64);
+    uint8_t* buffer = (uint8_t*)kmalloc(128);
     if (buffer != NULL) {
         buffer[0] = (uint8_t)label;
     }
@@ -46,7 +46,7 @@ static void run_rr_worker(char label) {
         serial_puts("] step ");
         serial_put_uint((uint32_t)step);
         serial_puts("\n");
-        proc_sleep(20);
+        busy_wait_ticks(12);
     }
 
     if (buffer != NULL) {
@@ -61,59 +61,15 @@ static void worker_a(void) { run_rr_worker('A'); }
 static void worker_b(void) { run_rr_worker('B'); }
 static void worker_c(void) { run_rr_worker('C'); }
 
-static int32_t ipc_receiver_pid = -1;
-
-static void ipc_receiver_proc(void) {
-    serial_puts("[IPC Receiver] waiting for 2 messages...\n");
-    for (int i = 0; i < 2; i++) {
-        uint32_t msg = ipc_receive();
-        serial_puts("[IPC Receiver] got message: ");
-        serial_put_uint(msg);
-        serial_puts("\n");
-    }
-    serial_puts("[IPC Receiver] done!\n");
-}
-
-static void ipc_sender_proc(void) {
-    proc_sleep(10);
-    serial_puts("[IPC Sender] sending 101...\n");
-    ipc_send(ipc_receiver_pid, 101);
-    proc_sleep(10);
-    serial_puts("[IPC Sender] sending 202...\n");
-    ipc_send(ipc_receiver_pid, 202);
-    serial_puts("[IPC Sender] done!\n");
-}
-
-static void aging_high_proc(void) {
-    for (int step = 1; step <= 6; step++) {
-        serial_puts("[High Prio] CPU step ");
-        serial_put_uint((uint32_t)step);
-        serial_puts(" (tick ");
-        serial_put_uint(sched_get_ticks());
-        serial_puts(")\n");
-        busy_wait_ticks(15);
-    }
-    serial_puts("[High Prio] finished!\n");
-}
-
-static void aging_low_proc(void) {
-    pcb_t* current = proc_get_current();
-    serial_puts("[Low Prio] got CPU at tick ");
-    serial_put_uint(sched_get_ticks());
-    serial_puts(" (age boosts: ");
-    serial_put_uint(current->age_boosts);
-    serial_puts(")\n");
-}
-
 static void bg_worker_proc(void) {
     int32_t pid = proc_get_current_pid();
-    for (int i = 1; i <= 20; i++) {
+    for (int i = 1; i <= 15; i++) {
         serial_puts("[BG PID ");
         serial_put_uint((uint32_t)pid);
-        serial_puts("] heartbeat ");
+        serial_puts("] work ");
         serial_put_uint((uint32_t)i);
         serial_puts("\n");
-        proc_sleep(50);
+        busy_wait_ticks(40);
     }
 }
 
@@ -122,18 +78,13 @@ static void cmd_help(void) {
     serial_puts("  help          - Show this help menu\n");
     serial_puts("  ps            - Show process table\n");
     serial_puts("  mem           - Show memory manager stats\n");
-    serial_puts("  memtest       - Test heap coalescing and stack pool\n");
+    serial_puts("  memtest       - Test heap and stack alloc/free\n");
     serial_puts("  demo_rr       - Run Round-Robin multitasking demo\n");
-    serial_puts("  demo_ipc      - Run IPC send/receive demo\n");
-    serial_puts("  demo_aging    - Run CPU-bound Priority + Aging demo\n");
     serial_puts("  spawn         - Spawn a background worker (test ps/kill)\n");
     serial_puts("  kill <pid>    - Terminate a process by PID\n");
     serial_puts("  clean         - Reclaim TERMINATED slots back to UNUSED\n");
     serial_puts("  quantum <n>   - Set time quantum in ticks (current: ");
     serial_put_uint(sched_get_quantum());
-    serial_puts(")\n");
-    serial_puts("  aging <on|off>- Toggle priority aging (current: ");
-    serial_puts(sched_get_aging() ? "on" : "off");
     serial_puts(")\n");
     serial_puts("  ticks         - Show system timer ticks\n");
 }
@@ -143,8 +94,8 @@ static void cmd_memtest(void) {
 
     void* first  = kmalloc(128);
     void* second = kmalloc(256);
-    void* third  = kmalloc(64);
-    serial_puts("Allocated 3 heap blocks (128, 256, 64 bytes)\n");
+    void* third  = kmalloc(512);
+    serial_puts("Allocated 3 heap blocks\n");
 
     void* stack1 = mem_alloc_stack(DEFAULT_STACK_SIZE);
     void* stack2 = mem_alloc_stack(DEFAULT_STACK_SIZE);
@@ -170,20 +121,12 @@ static void handle_command(const char* command) {
     } else if (strcmp(command, "memtest") == 0) {
         cmd_memtest();
     } else if (strcmp(command, "demo_rr") == 0) {
-        proc_create("worker_a", worker_a, 5);
-        proc_create("worker_b", worker_b, 5);
-        proc_create("worker_c", worker_c, 5);
+        proc_create("worker_a", worker_a);
+        proc_create("worker_b", worker_b);
+        proc_create("worker_c", worker_c);
         serial_puts("Spawned 3 Round-Robin worker processes.\n");
-    } else if (strcmp(command, "demo_ipc") == 0) {
-        ipc_receiver_pid = proc_create("ipc_recv", ipc_receiver_proc, 6);
-        proc_create("ipc_send", ipc_sender_proc, 5);
-        serial_puts("Spawned IPC receiver & sender.\n");
-    } else if (strcmp(command, "demo_aging") == 0) {
-        proc_create("high_prio", aging_high_proc, 6);
-        proc_create("low_prio", aging_low_proc, 2);
-        serial_puts("Spawned CPU-bound high (6) and low (2) priority processes.\n");
     } else if (strcmp(command, "spawn") == 0) {
-        int32_t pid = proc_create("bg_worker", bg_worker_proc, 4);
+        int32_t pid = proc_create("bg_worker", bg_worker_proc);
         if (pid > 0) {
             serial_puts("Spawned bg_worker with PID ");
             serial_put_uint((uint32_t)pid);
@@ -215,12 +158,6 @@ static void handle_command(const char* command) {
         } else {
             serial_puts("Usage: quantum <positive_number>\n");
         }
-    } else if (strcmp(command, "aging on") == 0) {
-        sched_set_aging(1);
-        serial_puts("Priority aging enabled.\n");
-    } else if (strcmp(command, "aging off") == 0) {
-        sched_set_aging(0);
-        serial_puts("Priority aging disabled.\n");
     } else if (strcmp(command, "ticks") == 0) {
         serial_puts("System ticks: ");
         serial_put_uint(sched_get_ticks());
@@ -257,8 +194,11 @@ void kmain(void) {
         while (1) {
             char ch;
             if (!serial_try_getc(&ch)) {
-                sched_yield();
-                __asm__ volatile ("hlt");
+                if (proc_has_ready_worker()) {
+                    sched_yield();
+                } else {
+                    __asm__ volatile ("hlt");
+                }
                 continue;
             }
 

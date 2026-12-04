@@ -6,11 +6,14 @@
 #define MAX_STACK_SLOTS    16
 #define DEFAULT_STACK_SIZE 4096
 
+#define MAX_HEAP_BLOCKS    64
+#define HEAP_BLOCK_SIZE    1024
+
 typedef struct {
-    uint32_t heap_total;
-    uint32_t heap_used;
-    uint32_t heap_free;
-    uint32_t heap_blocks;
+    uint32_t heap_blocks_total;
+    uint32_t heap_blocks_used;
+    uint32_t heap_bytes_used;
+    uint32_t heap_bytes_free;
     uint32_t stack_slots_total;
     uint32_t stack_slots_used;
 } mem_stats_t;

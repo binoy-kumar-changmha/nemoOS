@@ -56,22 +56,12 @@ void proc_init(void) {
         proc_table[i].stack_base = NULL;
         proc_table[i].stack_size = 0;
         proc_table[i].entry = NULL;
-        proc_table[i].base_priority = MIN_PRIORITY;
-        proc_table[i].current_priority = MIN_PRIORITY;
-        proc_table[i].wait_ticks = 0;
-        proc_table[i].age_boosts = 0;
         proc_table[i].cpu_ticks = 0;
-        proc_table[i].sleep_until = 0;
-        proc_table[i].inbox_head = 0;
-        proc_table[i].inbox_tail = 0;
-        proc_table[i].inbox_count = 0;
     }
 
     proc_table[0].pid = 0;
     copy_name(proc_table[0].name, "null_shell", MAX_NAME_LEN);
     proc_set_state(0, PROC_CURRENT);
-    proc_table[0].base_priority = MIN_PRIORITY;
-    proc_table[0].current_priority = MIN_PRIORITY;
     current_pid = 0;
 }
 
@@ -84,13 +74,10 @@ static int32_t find_unused_slot(void) {
     return -1;
 }
 
-int32_t proc_create(const char* name, proc_entry_t entry, uint32_t priority) {
+int32_t proc_create(const char* name, proc_entry_t entry) {
     if (entry == NULL) {
         return -1;
     }
-
-    if (priority < MIN_PRIORITY) priority = MIN_PRIORITY;
-    if (priority > MAX_PRIORITY) priority = MAX_PRIORITY;
 
     uint32_t saved_flags = irq_save();
 
@@ -116,17 +103,9 @@ int32_t proc_create(const char* name, proc_entry_t entry, uint32_t priority) {
     proc->entry = entry;
     proc->stack_base = stack;
     proc->stack_size = DEFAULT_STACK_SIZE;
-    proc->base_priority = priority;
-    proc->current_priority = priority;
-    proc->wait_ticks = 0;
-    proc->age_boosts = 0;
     proc->cpu_ticks = 0;
-    proc->sleep_until = 0;
-    proc->inbox_head = 0;
-    proc->inbox_tail = 0;
-    proc->inbox_count = 0;
 
-    /* Initial frame matching switch_context: EDI, ESI, EBX, EBP, EFLAGS, EIP */
+    /* Initial stack frame matching switch_context: EDI, ESI, EBX, EBP, EFLAGS, EIP */
     uint32_t* stack_ptr = (uint32_t*)((uint8_t*)stack + DEFAULT_STACK_SIZE);
     *(--stack_ptr) = 0;
     *(--stack_ptr) = (uint32_t)process_wrapper;
@@ -209,62 +188,13 @@ void proc_clean_terminated(void) {
     irq_restore(saved_flags);
 }
 
-void proc_sleep(uint32_t ticks) {
-    if (ticks == 0 || current_pid == 0) {
-        return;
+int proc_has_ready_worker(void) {
+    for (int i = 1; i < MAX_PROCS; i++) {
+        if (proc_table[i].state == PROC_READY) {
+            return 1;
+        }
     }
-
-    uint32_t saved_flags = irq_save();
-    pcb_t* current = proc_get_current();
-    current->sleep_until = sched_get_ticks() + ticks;
-    proc_set_state(current->pid, PROC_SLEEPING);
-    sched_yield();
-    irq_restore(saved_flags);
-}
-
-int32_t ipc_send(int32_t dest_pid, uint32_t message) {
-    if (dest_pid < 0 || dest_pid >= MAX_PROCS) {
-        return -1;
-    }
-
-    uint32_t saved_flags = irq_save();
-    pcb_t* receiver = &proc_table[dest_pid];
-    if (receiver->state == PROC_UNUSED || receiver->state == PROC_TERMINATED) {
-        irq_restore(saved_flags);
-        return -1;
-    }
-    if (receiver->inbox_count >= MAX_MESSAGES) {
-        irq_restore(saved_flags);
-        return -1;
-    }
-
-    receiver->inbox[receiver->inbox_tail] = message;
-    receiver->inbox_tail = (receiver->inbox_tail + 1) % MAX_MESSAGES;
-    receiver->inbox_count++;
-
-    if (receiver->state == PROC_BLOCKED) {
-        proc_set_state(dest_pid, PROC_READY);
-    }
-
-    irq_restore(saved_flags);
     return 0;
-}
-
-uint32_t ipc_receive(void) {
-    uint32_t saved_flags = irq_save();
-    pcb_t* current = proc_get_current();
-
-    while (current->inbox_count == 0) {
-        proc_set_state(current->pid, PROC_BLOCKED);
-        sched_yield();
-    }
-
-    uint32_t message = current->inbox[current->inbox_head];
-    current->inbox_head = (current->inbox_head + 1) % MAX_MESSAGES;
-    current->inbox_count--;
-
-    irq_restore(saved_flags);
-    return message;
 }
 
 int32_t proc_get_current_pid(void) {
@@ -303,8 +233,6 @@ const char* proc_state_name(proc_state_t state) {
         case PROC_UNUSED:     return "UNUSED";
         case PROC_READY:      return "READY";
         case PROC_CURRENT:    return "CURRENT";
-        case PROC_BLOCKED:    return "BLOCKED";
-        case PROC_SLEEPING:   return "SLEEPING";
         case PROC_TERMINATED: return "TERMINATED";
         default:              return "UNKNOWN";
     }
@@ -321,8 +249,8 @@ uint32_t proc_get_count(void) {
 }
 
 void proc_print_table(void) {
-    serial_puts("PID | Name             | State      | BaseP | CurrP | Boosts | CPU Ticks\n");
-    serial_puts("----+------------------+------------+-------+-------+--------+----------\n");
+    serial_puts("PID | Name             | State      | CPU Ticks\n");
+    serial_puts("----+------------------+------------+----------\n");
     for (int i = 0; i < MAX_PROCS; i++) {
         pcb_t* proc = &proc_table[i];
         if (proc->state == PROC_UNUSED) {
@@ -342,13 +270,6 @@ void proc_print_table(void) {
         for (size_t s = strlen(state_text); s < 10; s++) {
             serial_putc(' ');
         }
-        serial_puts(" | ");
-
-        print_padded_uint(proc->base_priority, 5);
-        serial_puts(" | ");
-        print_padded_uint(proc->current_priority, 5);
-        serial_puts(" | ");
-        print_padded_uint(proc->age_boosts, 6);
         serial_puts(" | ");
         serial_put_uint(proc->cpu_ticks);
         serial_puts("\n");
