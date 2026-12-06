@@ -65,13 +65,11 @@ static void worker_c(void) { run_rr_worker('C'); }
 // background worker for testing spawn, ps, and kill
 static void bg_worker_proc(void) {
     int32_t pid = proc_get_current_pid();
-    for (int i = 1; i <= 15; i++) {
-        serial_puts("[BG PID ");
-        serial_put_uint((uint32_t)pid);
-        serial_puts("] work ");
-        serial_put_uint((uint32_t)i);
-        serial_puts("\n");
-        busy_wait_ticks(40);
+    serial_puts("[BG PID ");
+    serial_put_uint((uint32_t)pid);
+    serial_puts("] running in background...\n");
+    for (int i = 0; i < 60; i++) {
+        busy_wait_ticks(500);
     }
 }
 
