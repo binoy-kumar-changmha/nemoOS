@@ -8,6 +8,8 @@
 
 #define MAX_INPUT 128
 
+// ---- small helpers ----
+
 static int starts_with(const char* text, const char* prefix) {
     while (*prefix) {
         if (*text++ != *prefix++) {
@@ -34,7 +36,10 @@ static void busy_wait_ticks(uint32_t ticks) {
     }
 }
 
+// ---- demo worker processes ----
+
 static void run_rr_worker(char label) {
+    // test heap allocation inside each worker process
     uint8_t* buffer = (uint8_t*)kmalloc(128);
     if (buffer != NULL) {
         buffer[0] = (uint8_t)label;
@@ -73,6 +78,8 @@ static void bg_worker_proc(void) {
     }
 }
 
+// ---- shell commands ----
+
 static void cmd_help(void) {
     serial_puts("Available commands:\n");
     serial_puts("  help          - Show this help menu\n");
@@ -92,6 +99,7 @@ static void cmd_help(void) {
 static void cmd_memtest(void) {
     serial_puts("Running Memory Manager test...\n");
 
+    // allocate heap blocks and stack slots
     void* first  = kmalloc(128);
     void* second = kmalloc(256);
     void* third  = kmalloc(512);
@@ -102,6 +110,7 @@ static void cmd_memtest(void) {
     serial_puts("Allocated 2 extra 4KB stack slots\n");
     mem_print_stats();
 
+    // free everything and show stats again
     kfree(first);
     kfree(second);
     kfree(third);
@@ -169,16 +178,20 @@ static void handle_command(const char* command) {
     }
 }
 
+// ---- kernel entry point ----
+
 void kmain(void) {
     char input[MAX_INPUT];
     int length = 0;
 
+    // initialize hardware and OS modules
     serial_init();
     mem_init();
     proc_init();
     sched_init();
     idt_timer_init(100);
 
+    // turn on interrupts so timer scheduling starts
     __asm__ volatile ("sti");
 
     serial_puts("\n========================================\n");
@@ -187,6 +200,7 @@ void kmain(void) {
     serial_puts("Memory Manager, Process Manager, Scheduler ready.\n");
     serial_puts("Type 'help' for available commands.\n\n");
 
+    // main shell loop
     while (1) {
         serial_puts("kacchiOS> ");
         length = 0;

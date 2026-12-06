@@ -1,7 +1,7 @@
 .section .text
 .global switch_context
 
-/* void switch_context(uint32_t** old_esp, uint32_t* new_esp) */
+/* save old registers, swap stack pointer, load new registers */
 switch_context:
     mov 4(%esp), %eax
     mov 8(%esp), %edx

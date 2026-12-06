@@ -3,17 +3,22 @@
 
 #define COM1_PORT 0x3F8
 
+// ---- serial port setup ----
+
 void serial_init(void) {
-    outb(COM1_PORT + 1, 0x00);
-    outb(COM1_PORT + 3, 0x80);
-    outb(COM1_PORT + 0, 0x03);
-    outb(COM1_PORT + 1, 0x00);
-    outb(COM1_PORT + 3, 0x03);
-    outb(COM1_PORT + 2, 0xC7);
-    outb(COM1_PORT + 4, 0x0B);
+    outb(COM1_PORT + 1, 0x00); // turn off serial interrupts
+    outb(COM1_PORT + 3, 0x80); // enable baud rate divisor mode
+    outb(COM1_PORT + 0, 0x03); // set 38400 baud (low byte)
+    outb(COM1_PORT + 1, 0x00); // set 38400 baud (high byte)
+    outb(COM1_PORT + 3, 0x03); // 8 data bits, no parity, 1 stop bit
+    outb(COM1_PORT + 2, 0xC7); // enable FIFO buffer
+    outb(COM1_PORT + 4, 0x0B); // turn on ready signals
 }
 
+// ---- writing characters and numbers ----
+
 static int tx_ready(void) {
+    // wait until port is ready to send
     return inb(COM1_PORT + 5) & 0x20;
 }
 
@@ -32,6 +37,7 @@ void serial_putc(char ch) {
 }
 
 void serial_puts(const char* text) {
+    // turn off interrupts so two processes do not mix text
     uint32_t saved_flags = irq_save();
     while (*text) {
         write_char_raw(*text++);
@@ -59,6 +65,8 @@ void serial_put_uint(uint32_t number) {
     }
     irq_restore(saved_flags);
 }
+
+// ---- reading characters ----
 
 static int rx_ready(void) {
     return inb(COM1_PORT + 5) & 0x01;

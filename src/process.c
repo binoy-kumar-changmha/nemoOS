@@ -5,8 +5,12 @@
 #include "serial.h"
 #include "string.h"
 
+// ---- process table ----
+
 static pcb_t   proc_table[MAX_PROCS];
 static int32_t current_pid = 0;
+
+// ---- small helpers ----
 
 static void copy_name(char* dest, const char* src, uint32_t max_len) {
     uint32_t i = 0;
@@ -34,6 +38,17 @@ static void print_padded_uint(uint32_t value, uint32_t width) {
     }
 }
 
+static int32_t find_unused_slot(void) {
+    for (int i = 1; i < MAX_PROCS; i++) {
+        if (proc_table[i].state == PROC_UNUSED) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// ---- startup wrapper for new processes ----
+
 static void process_wrapper(void) {
     proc_release_old_stacks();
 
@@ -44,8 +59,11 @@ static void process_wrapper(void) {
         current->entry();
     }
 
+    // exit automatically when the process function ends
     proc_exit();
 }
+
+// ---- process table init and creation ----
 
 void proc_init(void) {
     for (int i = 0; i < MAX_PROCS; i++) {
@@ -59,19 +77,11 @@ void proc_init(void) {
         proc_table[i].cpu_ticks = 0;
     }
 
+    // PID 0 is always the shell process
     proc_table[0].pid = 0;
     copy_name(proc_table[0].name, "null_shell", MAX_NAME_LEN);
     proc_set_state(0, PROC_CURRENT);
     current_pid = 0;
-}
-
-static int32_t find_unused_slot(void) {
-    for (int i = 1; i < MAX_PROCS; i++) {
-        if (proc_table[i].state == PROC_UNUSED) {
-            return i;
-        }
-    }
-    return -1;
 }
 
 int32_t proc_create(const char* name, proc_entry_t entry) {
@@ -81,6 +91,7 @@ int32_t proc_create(const char* name, proc_entry_t entry) {
 
     uint32_t saved_flags = irq_save();
 
+    // find an empty slot, or clear old finished ones if table is full
     int32_t slot = find_unused_slot();
     if (slot == -1) {
         proc_clean_terminated();
@@ -105,21 +116,23 @@ int32_t proc_create(const char* name, proc_entry_t entry) {
     proc->stack_size = DEFAULT_STACK_SIZE;
     proc->cpu_ticks = 0;
 
-    /* Initial stack frame matching switch_context: EDI, ESI, EBX, EBP, EFLAGS, EIP */
+    // set up starting stack values for switch_context
     uint32_t* stack_ptr = (uint32_t*)((uint8_t*)stack + DEFAULT_STACK_SIZE);
     *(--stack_ptr) = 0;
-    *(--stack_ptr) = (uint32_t)process_wrapper;
-    *(--stack_ptr) = 0x00000202U;
-    *(--stack_ptr) = 0;
-    *(--stack_ptr) = 0;
-    *(--stack_ptr) = 0;
-    *(--stack_ptr) = 0;
+    *(--stack_ptr) = (uint32_t)process_wrapper; // return address
+    *(--stack_ptr) = 0x00000202U;               // EFLAGS with interrupts on
+    *(--stack_ptr) = 0;                         // EBP
+    *(--stack_ptr) = 0;                         // EBX
+    *(--stack_ptr) = 0;                         // ESI
+    *(--stack_ptr) = 0;                         // EDI
     proc->esp = stack_ptr;
 
     proc_set_state(slot, PROC_READY);
     irq_restore(saved_flags);
     return slot;
 }
+
+// ---- state transition and termination ----
 
 void proc_set_state(int32_t pid, proc_state_t new_state) {
     if (pid < 0 || pid >= MAX_PROCS) {
@@ -129,6 +142,7 @@ void proc_set_state(int32_t pid, proc_state_t new_state) {
 }
 
 int32_t proc_terminate(int32_t pid) {
+    // do not allow killing PID 0 (shell)
     if (pid <= 0 || pid >= MAX_PROCS) {
         return -1;
     }
@@ -143,7 +157,7 @@ int32_t proc_terminate(int32_t pid) {
     proc_set_state(pid, PROC_TERMINATED);
 
     if (pid == current_pid) {
-        /* Switch off our stack first; the next task frees it */
+        // cannot free our own stack while still using it
         sched_yield();
     } else if (proc->stack_base != NULL) {
         mem_free_stack(proc->stack_base);
@@ -160,6 +174,8 @@ void proc_exit(void) {
         __asm__ volatile ("hlt");
     }
 }
+
+// ---- stack cleanup ----
 
 void proc_release_old_stacks(void) {
     uint32_t saved_flags = irq_save();
@@ -196,6 +212,8 @@ int proc_has_ready_worker(void) {
     }
     return 0;
 }
+
+// ---- utility getters and table printer ----
 
 int32_t proc_get_current_pid(void) {
     return current_pid;

@@ -26,9 +26,11 @@ typedef struct {
     uint32_t     cpu_ticks;
 } pcb_t;
 
+// process table setup and creation
 void    proc_init(void);
 int32_t proc_create(const char* name, proc_entry_t entry);
 
+// state changes and cleanup
 void    proc_set_state(int32_t pid, proc_state_t new_state);
 int32_t proc_terminate(int32_t pid);
 void    proc_exit(void);
@@ -36,6 +38,7 @@ void    proc_release_old_stacks(void);
 void    proc_clean_terminated(void);
 int     proc_has_ready_worker(void);
 
+// utility getters and printer
 int32_t      proc_get_current_pid(void);
 void         proc_set_current_pid(int32_t pid);
 pcb_t*       proc_get_current(void);

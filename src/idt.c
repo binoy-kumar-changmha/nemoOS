@@ -11,6 +11,8 @@
 #define PIT_CMD     0x43
 #define PIT_BASE_HZ 1193180U
 
+// ---- IDT structures and data ----
+
 typedef struct {
     uint16_t base_low;
     uint16_t selector;
@@ -30,6 +32,8 @@ static idt_ptr_t   idt_descriptor;
 extern void irq0_stub(void);
 extern void isr_default_stub(void);
 
+// ---- IDT and PIC setup ----
+
 static void idt_set_gate(uint8_t vector, uint32_t handler, uint16_t selector, uint8_t flags) {
     idt[vector].base_low  = (uint16_t)(handler & 0xFFFFU);
     idt[vector].selector  = selector;
@@ -39,19 +43,26 @@ static void idt_set_gate(uint8_t vector, uint32_t handler, uint16_t selector, ui
 }
 
 static void pic_remap(void) {
+    // start PIC setup
     outb(PIC1_CMD, 0x11);
     outb(PIC2_CMD, 0x11);
+
+    // move hardware IRQs to 32-47 so they do not clash with CPU exceptions
     outb(PIC1_DATA, 0x20);
     outb(PIC2_DATA, 0x28);
+
+    // set master/slave PIC wiring and 8086 mode
     outb(PIC1_DATA, 0x04);
     outb(PIC2_DATA, 0x02);
     outb(PIC1_DATA, 0x01);
     outb(PIC2_DATA, 0x01);
 
-    /* Unmask only IRQ0 (timer) */
+    // allow only timer interrupt (IRQ0) and block all other IRQs
     outb(PIC1_DATA, 0xFE);
     outb(PIC2_DATA, 0xFF);
 }
+
+// ---- timer setup and handler ----
 
 void idt_timer_init(uint32_t frequency_hz) {
     uint16_t code_seg;
@@ -62,12 +73,15 @@ void idt_timer_init(uint32_t frequency_hz) {
     }
 
     pic_remap();
+
+    // connect IRQ0 (vector 32) to our timer stub
     idt_set_gate(32, (uint32_t)irq0_stub, code_seg, 0x8E);
 
     idt_descriptor.limit = (uint16_t)(sizeof(idt) - 1);
     idt_descriptor.base  = (uint32_t)&idt;
     __asm__ volatile ("lidt %0" : : "m"(idt_descriptor));
 
+    // set PIT timer speed (default 100 Hz = every 10 ms)
     if (frequency_hz == 0) {
         frequency_hz = 100;
     }
@@ -78,7 +92,7 @@ void idt_timer_init(uint32_t frequency_hz) {
 }
 
 void timer_irq_handler(void) {
-    /* Send EOI before switching stacks so timer keeps ticking */
+    // tell PIC the interrupt is done before switching process
     outb(PIC1_CMD, 0x20);
     sched_on_tick();
 }

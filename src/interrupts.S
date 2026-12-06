@@ -3,6 +3,7 @@
 .global isr_default_stub
 .extern timer_irq_handler
 
+/* timer interrupt entry: save registers, run handler, restore registers */
 irq0_stub:
     pusha
     cld
@@ -10,5 +11,6 @@ irq0_stub:
     popa
     iret
 
+/* default empty handler for unused interrupts */
 isr_default_stub:
     iret

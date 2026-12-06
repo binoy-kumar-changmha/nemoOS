@@ -4,6 +4,8 @@
 
 extern uint32_t __kernel_end;
 
+// ---- pool state ----
+
 static uint32_t stack_pool_base = 0;
 static uint8_t  stack_used[MAX_STACK_SLOTS];
 
@@ -14,19 +16,26 @@ static uint32_t align_up(uint32_t value, uint32_t alignment) {
     return (value + alignment - 1U) & ~(alignment - 1U);
 }
 
+// ---- memory manager init ----
+
 void mem_init(void) {
+    // start memory right after kernel, aligned to 4KB
     uint32_t start = align_up((uint32_t)&__kernel_end, 4096U);
 
+    // stack pool comes first (16 x 4KB)
     stack_pool_base = start;
     for (int i = 0; i < MAX_STACK_SLOTS; i++) {
         stack_used[i] = 0;
     }
 
+    // heap pool starts right after stack pool (64 x 1KB)
     heap_pool_base = stack_pool_base + (MAX_STACK_SLOTS * DEFAULT_STACK_SIZE);
     for (int i = 0; i < MAX_HEAP_BLOCKS; i++) {
         heap_used[i] = 0;
     }
 }
+
+// ---- stack allocation and free ----
 
 void* mem_alloc_stack(uint32_t size) {
     if (size == 0 || size > DEFAULT_STACK_SIZE) {
@@ -34,6 +43,8 @@ void* mem_alloc_stack(uint32_t size) {
     }
 
     uint32_t saved_flags = irq_save();
+
+    // look for the first free 4KB stack slot
     for (int i = 0; i < MAX_STACK_SLOTS; i++) {
         if (!stack_used[i]) {
             stack_used[i] = 1;
@@ -42,6 +53,7 @@ void* mem_alloc_stack(uint32_t size) {
             return (void*)address;
         }
     }
+
     irq_restore(saved_flags);
     return NULL;
 }
@@ -51,6 +63,7 @@ void mem_free_stack(void* stack_base) {
         return;
     }
 
+    // check if address belongs to stack pool
     uint32_t address = (uint32_t)stack_base;
     if (address < stack_pool_base) {
         return;
@@ -69,12 +82,16 @@ void mem_free_stack(void* stack_base) {
     }
 }
 
+// ---- heap allocation and free ----
+
 void* kmalloc(size_t size) {
     if (size == 0 || size > HEAP_BLOCK_SIZE) {
         return NULL;
     }
 
     uint32_t saved_flags = irq_save();
+
+    // look for the first free 1KB heap block
     for (int i = 0; i < MAX_HEAP_BLOCKS; i++) {
         if (!heap_used[i]) {
             heap_used[i] = 1;
@@ -83,6 +100,7 @@ void* kmalloc(size_t size) {
             return (void*)address;
         }
     }
+
     irq_restore(saved_flags);
     return NULL;
 }
@@ -92,6 +110,7 @@ void kfree(void* ptr) {
         return;
     }
 
+    // check if address belongs to heap pool
     uint32_t address = (uint32_t)ptr;
     if (address < heap_pool_base) {
         return;
@@ -109,6 +128,8 @@ void kfree(void* ptr) {
         irq_restore(saved_flags);
     }
 }
+
+// ---- memory statistics ----
 
 void mem_get_stats(mem_stats_t* stats) {
     if (stats == NULL) {
