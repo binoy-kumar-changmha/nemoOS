@@ -4,24 +4,21 @@
 
 extern void switch_context(uint32_t** old_esp, uint32_t* new_esp);
 
-// ---- scheduler state ----
-
 static volatile uint32_t system_ticks = 0;
 static uint32_t quantum_ticks = DEFAULT_QUANTUM;
-static uint32_t ticks_left = DEFAULT_QUANTUM;
+static uint32_t rem_ticks = DEFAULT_QUANTUM;
 
+// reset tick counter and time quantum
 void sched_init(void) {
     system_ticks = 0;
     quantum_ticks = DEFAULT_QUANTUM;
-    ticks_left = DEFAULT_QUANTUM;
+    rem_ticks = DEFAULT_QUANTUM;
 }
 
-// ---- picking next process and switching ----
-
+// round-robin search starting after current_pid
 static int32_t choose_next_process(int32_t current_pid) {
-    // check next PIDs in a loop to find a READY process
-    for (int offset = 1; offset <= MAX_PROCS; offset++) {
-        int32_t pid = (current_pid + offset) % MAX_PROCS;
+    for (int step = 1; step <= MAX_PROCS; step++) {
+        int32_t pid = (current_pid + step) % MAX_PROCS;
         pcb_t* proc = proc_get_by_pid(pid);
         if (proc != NULL && proc->state == PROC_READY) {
             return pid;
@@ -30,40 +27,40 @@ static int32_t choose_next_process(int32_t current_pid) {
     return 0;
 }
 
+// pick next READY process and switch context if needed
 static void run_scheduler(void) {
     uint32_t saved_flags = irq_save();
 
-    int32_t prev_pid = proc_get_current_pid();
-    pcb_t*  prev_proc = proc_get_by_pid(prev_pid);
+    int32_t prev_id = proc_get_current_pid();
+    pcb_t*  prev_proc = proc_get_by_pid(prev_id);
 
-    // move current process back to READY if it was still running
+    // put current process back into READY queue if still running
     if (prev_proc != NULL && prev_proc->state == PROC_CURRENT) {
-        proc_set_state(prev_pid, PROC_READY);
+        proc_set_state(prev_id, PROC_READY);
     }
 
-    int32_t next_pid = choose_next_process(prev_pid);
-    pcb_t*  next_proc = proc_get_by_pid(next_pid);
+    int32_t next_id = choose_next_process(prev_id);
+    pcb_t*  next_proc = proc_get_by_pid(next_id);
 
-    ticks_left = quantum_ticks;
+    rem_ticks = quantum_ticks;
     if (next_proc != NULL) {
-        proc_set_state(next_pid, PROC_CURRENT);
+        proc_set_state(next_id, PROC_CURRENT);
     }
 
-    if (next_pid == prev_pid || prev_proc == NULL || next_proc == NULL) {
+    if (next_id == prev_id || prev_proc == NULL || next_proc == NULL) {
         irq_restore(saved_flags);
         return;
     }
 
-    proc_set_current_pid(next_pid);
+    proc_set_current_pid(next_id);
     switch_context(&prev_proc->esp, next_proc->esp);
 
-    // free stacks of finished processes once we left their stack
+    // safely clean up old stacks after switching away
     proc_release_old_stacks();
     irq_restore(saved_flags);
 }
 
-// ---- timer tick and yield ----
-
+// called on every 100Hz timer interrupt
 void sched_on_tick(void) {
     system_ticks++;
 
@@ -72,11 +69,10 @@ void sched_on_tick(void) {
         current->cpu_ticks++;
     }
 
-    // switch process when time slice runs out
-    if (ticks_left > 0) {
-        ticks_left--;
+    if (rem_ticks > 0) {
+        rem_ticks--;
     }
-    if (ticks_left == 0) {
+    if (rem_ticks == 0) {
         run_scheduler();
     }
 }
@@ -85,16 +81,15 @@ void sched_yield(void) {
     run_scheduler();
 }
 
-// ---- quantum and tick getters/setters ----
-
-void sched_set_quantum(uint32_t ticks) {
-    if (ticks == 0) {
+// change time quantum at runtime
+void sched_set_quantum(uint32_t new_q) {
+    if (new_q == 0) {
         return;
     }
     uint32_t saved_flags = irq_save();
-    quantum_ticks = ticks;
-    if (ticks_left > ticks) {
-        ticks_left = ticks;
+    quantum_ticks = new_q;
+    if (rem_ticks > new_q) {
+        rem_ticks = new_q;
     }
     irq_restore(saved_flags);
 }

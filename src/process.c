@@ -5,16 +5,13 @@
 #include "serial.h"
 #include "string.h"
 
-// ---- process table ----
-
 static pcb_t   proc_table[MAX_PROCS];
 static int32_t current_pid = 0;
 
-// ---- small helpers ----
-
-static void copy_name(char* dest, const char* src, uint32_t max_len) {
+/* Copy process name safely with null terminator */
+static void copy_name(char *dest, const char *src, uint32_t max_len) {
     uint32_t i = 0;
-    if (src == NULL) {
+    if (!src) {
         dest[0] = '\0';
         return;
     }
@@ -25,19 +22,7 @@ static void copy_name(char* dest, const char* src, uint32_t max_len) {
     dest[i] = '\0';
 }
 
-static void print_padded_uint(uint32_t value, uint32_t width) {
-    uint32_t digits = 1;
-    uint32_t temp = value;
-    while (temp >= 10) {
-        digits++;
-        temp /= 10;
-    }
-    serial_put_uint(value);
-    for (uint32_t i = digits; i < width; i++) {
-        serial_putc(' ');
-    }
-}
-
+/* Search process table for a free slot (PID 0 is reserved) */
 static int32_t find_unused_slot(void) {
     for (int i = 1; i < MAX_PROCS; i++) {
         if (proc_table[i].state == PROC_UNUSED) {
@@ -47,24 +32,21 @@ static int32_t find_unused_slot(void) {
     return -1;
 }
 
-// ---- startup wrapper for new processes ----
-
+/* Entry wrapper so returning from a process triggers clean exit */
 static void process_wrapper(void) {
     proc_release_old_stacks();
 
-    pcb_t* current = proc_get_current();
+    pcb_t *cur = proc_get_current();
     __asm__ volatile ("sti");
 
-    if (current != NULL && current->entry != NULL) {
-        current->entry();
+    if (cur && cur->entry) {
+        cur->entry();
     }
 
-    // exit automatically when the process function ends
     proc_exit();
 }
 
-// ---- process table init and creation ----
-
+/* Reset all PCB slots and set PID 0 as null_shell */
 void proc_init(void) {
     for (int i = 0; i < MAX_PROCS; i++) {
         proc_table[i].pid = i;
@@ -77,94 +59,84 @@ void proc_init(void) {
         proc_table[i].cpu_ticks = 0;
     }
 
-    // PID 0 is always the shell process
     proc_table[0].pid = 0;
     copy_name(proc_table[0].name, "null_shell", MAX_NAME_LEN);
     proc_set_state(0, PROC_CURRENT);
     current_pid = 0;
 }
 
-int32_t proc_create(const char* name, proc_entry_t entry) {
-    if (entry == NULL) {
+/* Create a new READY process and prepare its starting stack frame */
+int32_t proc_create(const char *name, proc_entry_t entry) {
+    if (!entry) {
         return -1;
     }
 
-    uint32_t saved_flags = irq_save();
+    uint32_t flags = irq_save();
 
-    // find an empty slot, or clear old finished ones if table is full
     int32_t slot = find_unused_slot();
     if (slot == -1) {
         proc_clean_terminated();
         slot = find_unused_slot();
     }
     if (slot == -1) {
-        irq_restore(saved_flags);
+        irq_restore(flags);
         return -1;
     }
 
-    void* stack = mem_alloc_stack(DEFAULT_STACK_SIZE);
-    if (stack == NULL) {
-        irq_restore(saved_flags);
+    void *stack = mem_alloc_stack(DEFAULT_STACK_SIZE);
+    if (!stack) {
+        irq_restore(flags);
         return -1;
     }
 
-    pcb_t* proc = &proc_table[slot];
-    proc->pid = slot;
-    copy_name(proc->name, name, MAX_NAME_LEN);
-    proc->entry = entry;
-    proc->stack_base = stack;
-    proc->stack_size = DEFAULT_STACK_SIZE;
-    proc->cpu_ticks = 0;
+    pcb_t *p = &proc_table[slot];
+    p->pid = slot;
+    copy_name(p->name, name, MAX_NAME_LEN);
+    p->entry = entry;
+    p->stack_base = stack;
+    p->stack_size = DEFAULT_STACK_SIZE;
+    p->cpu_ticks = 0;
 
-    // set up starting stack values for switch_context
-    uint32_t* stack_ptr = (uint32_t*)((uint8_t*)stack + DEFAULT_STACK_SIZE);
-    *(--stack_ptr) = 0;
-    *(--stack_ptr) = (uint32_t)process_wrapper; // return address
-    *(--stack_ptr) = 0x00000202U;               // EFLAGS with interrupts on
-    *(--stack_ptr) = 0;                         // EBP
-    *(--stack_ptr) = 0;                         // EBX
-    *(--stack_ptr) = 0;                         // ESI
-    *(--stack_ptr) = 0;                         // EDI
-    proc->esp = stack_ptr;
+    /* Push initial registers to match switch_context pop order */
+    uint32_t *sp = (uint32_t*)((uint8_t*)stack + DEFAULT_STACK_SIZE);
+    *(--sp) = 0;
+    *(--sp) = (uint32_t)process_wrapper;
+    *(--sp) = 0x00000202U;
+    *(--sp) = 0;
+    *(--sp) = 0;
+    *(--sp) = 0;
+    *(--sp) = 0;
+    p->esp = sp;
 
     proc_set_state(slot, PROC_READY);
-    irq_restore(saved_flags);
+    irq_restore(flags);
     return slot;
 }
 
-// ---- state transition and termination ----
-
-void proc_set_state(int32_t pid, proc_state_t new_state) {
-    if (pid < 0 || pid >= MAX_PROCS) {
-        return;
-    }
-    proc_table[pid].state = new_state;
-}
-
+/* Mark a process TERMINATED and free its stack if safe */
 int32_t proc_terminate(int32_t pid) {
-    // do not allow killing PID 0 (shell)
     if (pid <= 0 || pid >= MAX_PROCS) {
         return -1;
     }
 
-    uint32_t saved_flags = irq_save();
-    pcb_t* proc = &proc_table[pid];
-    if (proc->state == PROC_UNUSED || proc->state == PROC_TERMINATED) {
-        irq_restore(saved_flags);
+    uint32_t flags = irq_save();
+    pcb_t *p = &proc_table[pid];
+    if (p->state == PROC_UNUSED || p->state == PROC_TERMINATED) {
+        irq_restore(flags);
         return -1;
     }
 
     proc_set_state(pid, PROC_TERMINATED);
 
     if (pid == current_pid) {
-        // cannot free our own stack while still using it
+        /* Let the next process free our stack after context switch */
         sched_yield();
-    } else if (proc->stack_base != NULL) {
-        mem_free_stack(proc->stack_base);
-        proc->stack_base = NULL;
+    } else if (p->stack_base) {
+        mem_free_stack(p->stack_base);
+        p->stack_base = NULL;
     }
 
-    irq_restore(saved_flags);
+    irq_restore(flags);
     return 0;
 }
 
@@ -175,77 +147,79 @@ void proc_exit(void) {
     }
 }
 
-// ---- stack cleanup ----
-
+/* Free stacks left behind by terminated processes */
 void proc_release_old_stacks(void) {
-    uint32_t saved_flags = irq_save();
+    uint32_t flags = irq_save();
     for (int i = 1; i < MAX_PROCS; i++) {
         if (i != current_pid &&
             proc_table[i].state == PROC_TERMINATED &&
-            proc_table[i].stack_base != NULL) {
+            proc_table[i].stack_base) {
             mem_free_stack(proc_table[i].stack_base);
             proc_table[i].stack_base = NULL;
         }
     }
-    irq_restore(saved_flags);
+    irq_restore(flags);
 }
 
+/* Recycle TERMINATED PCB slots back to UNUSED */
 void proc_clean_terminated(void) {
-    uint32_t saved_flags = irq_save();
+    uint32_t flags = irq_save();
     for (int i = 1; i < MAX_PROCS; i++) {
         if (i != current_pid && proc_table[i].state == PROC_TERMINATED) {
-            if (proc_table[i].stack_base != NULL) {
+            if (proc_table[i].stack_base) {
                 mem_free_stack(proc_table[i].stack_base);
                 proc_table[i].stack_base = NULL;
             }
             proc_set_state(i, PROC_UNUSED);
         }
     }
-    irq_restore(saved_flags);
+    irq_restore(flags);
 }
 
+// print number with trailing spaces for table column
+static void print_padded_uint(uint32_t val, uint32_t width) {
+    uint32_t digits = 1;
+    uint32_t tmp = val;
+    while (tmp >= 10) { digits++; tmp /= 10; }
+    serial_put_uint(val);
+    for (uint32_t i = digits; i < width; i++) serial_putc(' ');
+}
+
+// check if any user process is ready to run
 int proc_has_ready_worker(void) {
     for (int i = 1; i < MAX_PROCS; i++) {
-        if (proc_table[i].state == PROC_READY) {
-            return 1;
-        }
+        if (proc_table[i].state == PROC_READY) return 1;
     }
     return 0;
 }
 
-// ---- utility getters and table printer ----
-
-int32_t proc_get_current_pid(void) {
-    return current_pid;
+// update state of a valid process
+void proc_set_state(int32_t pid, proc_state_t new_state) {
+    if (pid < 0 || pid >= MAX_PROCS) return;
+    proc_table[pid].state = new_state;
 }
+
+int32_t proc_get_current_pid(void) { return current_pid; }
 
 void proc_set_current_pid(int32_t pid) {
-    if (pid >= 0 && pid < MAX_PROCS) {
-        current_pid = pid;
-    }
+    if (pid >= 0 && pid < MAX_PROCS) current_pid = pid;
 }
 
-pcb_t* proc_get_current(void) {
-    return &proc_table[current_pid];
-}
+pcb_t* proc_get_current(void) { return &proc_table[current_pid]; }
 
+// return PCB pointer if slot is active, else NULL
 pcb_t* proc_get_by_pid(int32_t pid) {
-    if (pid < 0 || pid >= MAX_PROCS) {
-        return NULL;
-    }
-    if (proc_table[pid].state == PROC_UNUSED) {
-        return NULL;
-    }
+    if (pid < 0 || pid >= MAX_PROCS) return NULL;
+    if (proc_table[pid].state == PROC_UNUSED) return NULL;
     return &proc_table[pid];
 }
 
 proc_state_t proc_get_state(int32_t pid) {
-    if (pid < 0 || pid >= MAX_PROCS) {
-        return PROC_UNUSED;
-    }
+    if (pid < 0 || pid >= MAX_PROCS) return PROC_UNUSED;
     return proc_table[pid].state;
 }
 
+// convert state enum to readable string
 const char* proc_state_name(proc_state_t state) {
     switch (state) {
         case PROC_UNUSED:     return "UNUSED";
@@ -256,40 +230,36 @@ const char* proc_state_name(proc_state_t state) {
     }
 }
 
+// count active and terminated processes
 uint32_t proc_get_count(void) {
-    uint32_t count = 0;
+    uint32_t cnt = 0;
     for (int i = 0; i < MAX_PROCS; i++) {
-        if (proc_table[i].state != PROC_UNUSED) {
-            count++;
-        }
+        if (proc_table[i].state != PROC_UNUSED) cnt++;
     }
-    return count;
+    return cnt;
 }
 
+// print process table for ps command
 void proc_print_table(void) {
     serial_puts("PID | Name             | State      | CPU Ticks\n");
     serial_puts("----+------------------+------------+----------\n");
     for (int i = 0; i < MAX_PROCS; i++) {
-        pcb_t* proc = &proc_table[i];
-        if (proc->state == PROC_UNUSED) {
-            continue;
-        }
-        print_padded_uint((uint32_t)proc->pid, 3);
+        pcb_t *cur = &proc_table[i];
+        if (cur->state == PROC_UNUSED) continue;
+
+        print_padded_uint((uint32_t)cur->pid, 3);
         serial_puts(" | ");
 
-        serial_puts(proc->name);
-        for (size_t s = strlen(proc->name); s < 16; s++) {
-            serial_putc(' ');
-        }
+        serial_puts(cur->name);
+        for (size_t s = strlen(cur->name); s < 16; s++) serial_putc(' ');
         serial_puts(" | ");
 
-        const char* state_text = proc_state_name(proc->state);
-        serial_puts(state_text);
-        for (size_t s = strlen(state_text); s < 10; s++) {
-            serial_putc(' ');
-        }
+        const char *st = proc_state_name(cur->state);
+        serial_puts(st);
+        for (size_t s = strlen(st); s < 10; s++) serial_putc(' ');
         serial_puts(" | ");
-        serial_put_uint(proc->cpu_ticks);
+
+        serial_put_uint(cur->cpu_ticks);
         serial_puts("\n");
     }
 }

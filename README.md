@@ -1,9 +1,9 @@
-# kacchiOS — CSE 3202 Operating Systems Sessional Project
+# kacchiOS - CSE 3202 Operating Systems Sessional Project
 
 ## Team Information
 - **Team ID:** `Series_22_Section_C_Group_06`
-- **Course:** CSE 3202 — Operating Systems Sessional (RUET)
-- **Session:** 2022–23
+- **Course:** CSE 3202 - Operating Systems Sessional (RUET)
+- **Session:** 2022-23
 
 | Roll | Name | Component | Assigned Sub-Module |
 |------|------|-----------|---------------------|

@@ -8,8 +8,6 @@
 
 #define MAX_INPUT 128
 
-// ---- small helpers ----
-
 static int starts_with(const char* text, const char* prefix) {
     while (*prefix) {
         if (*text++ != *prefix++) {
@@ -36,10 +34,8 @@ static void busy_wait_ticks(uint32_t ticks) {
     }
 }
 
-// ---- demo worker processes ----
-
+// demo workers for round-robin testing
 static void run_rr_worker(char label) {
-    // test heap allocation inside each worker process
     uint8_t* buffer = (uint8_t*)kmalloc(128);
     if (buffer != NULL) {
         buffer[0] = (uint8_t)label;
@@ -66,6 +62,7 @@ static void worker_a(void) { run_rr_worker('A'); }
 static void worker_b(void) { run_rr_worker('B'); }
 static void worker_c(void) { run_rr_worker('C'); }
 
+// background worker for testing spawn, ps, and kill
 static void bg_worker_proc(void) {
     int32_t pid = proc_get_current_pid();
     for (int i = 1; i <= 15; i++) {
@@ -77,8 +74,6 @@ static void bg_worker_proc(void) {
         busy_wait_ticks(40);
     }
 }
-
-// ---- shell commands ----
 
 static void cmd_help(void) {
     serial_puts("Available commands:\n");
@@ -99,18 +94,18 @@ static void cmd_help(void) {
 static void cmd_memtest(void) {
     serial_puts("Running Memory Manager test...\n");
 
-    // allocate heap blocks and stack slots
+    // Allocate 3 heap blocks (Shemanto Debnath)
     void* first  = kmalloc(128);
     void* second = kmalloc(256);
     void* third  = kmalloc(512);
     serial_puts("Allocated 3 heap blocks\n");
 
+    /* allocate 2 extra stacks (Binoy Kumar Chakma) */
     void* stack1 = mem_alloc_stack(DEFAULT_STACK_SIZE);
     void* stack2 = mem_alloc_stack(DEFAULT_STACK_SIZE);
     serial_puts("Allocated 2 extra 4KB stack slots\n");
     mem_print_stats();
 
-    // free everything and show stats again
     kfree(first);
     kfree(second);
     kfree(third);
@@ -158,11 +153,11 @@ static void handle_command(const char* command) {
         proc_clean_terminated();
         serial_puts("Cleaned terminated process slots.\n");
     } else if (starts_with(command, "quantum ")) {
-        uint32_t new_quantum = parse_uint(command + 8);
-        if (new_quantum > 0) {
-            sched_set_quantum(new_quantum);
+        uint32_t new_q = parse_uint(command + 8);
+        if (new_q > 0) {
+            sched_set_quantum(new_q);
             serial_puts("Time quantum set to ");
-            serial_put_uint(new_quantum);
+            serial_put_uint(new_q);
             serial_puts(" ticks.\n");
         } else {
             serial_puts("Usage: quantum <positive_number>\n");
@@ -178,20 +173,17 @@ static void handle_command(const char* command) {
     }
 }
 
-// ---- kernel entry point ----
-
 void kmain(void) {
     char input[MAX_INPUT];
     int length = 0;
 
-    // initialize hardware and OS modules
     serial_init();
     mem_init();
     proc_init();
     sched_init();
     idt_timer_init(100);
 
-    // turn on interrupts so timer scheduling starts
+    // enable hardware interrupts for timer scheduling
     __asm__ volatile ("sti");
 
     serial_puts("\n========================================\n");
@@ -200,7 +192,6 @@ void kmain(void) {
     serial_puts("Memory Manager, Process Manager, Scheduler ready.\n");
     serial_puts("Type 'help' for available commands.\n\n");
 
-    // main shell loop
     while (1) {
         serial_puts("kacchiOS> ");
         length = 0;

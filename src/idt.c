@@ -3,15 +3,13 @@
 #include "scheduler.h"
 
 #define IDT_SIZE    256
-#define PIC1_CMD    0x20
-#define PIC1_DATA   0x21
-#define PIC2_CMD    0xA0
-#define PIC2_DATA   0xA1
-#define PIT_CH0     0x40
-#define PIT_CMD     0x43
+#define PIC1_CMD    0x20   /* Master PIC command port */
+#define PIC1_DATA   0x21   /* Master PIC data port */
+#define PIC2_CMD    0xA0   /* Slave PIC command port */
+#define PIC2_DATA   0xA1   /* Slave PIC data port */
+#define PIT_CH0     0x40   /* PIT channel 0 data port */
+#define PIT_CMD     0x43   /* PIT mode/command port */
 #define PIT_BASE_HZ 1193180U
-
-// ---- IDT structures and data ----
 
 typedef struct {
     uint16_t base_low;
@@ -32,8 +30,6 @@ static idt_ptr_t   idt_descriptor;
 extern void irq0_stub(void);
 extern void isr_default_stub(void);
 
-// ---- IDT and PIC setup ----
-
 static void idt_set_gate(uint8_t vector, uint32_t handler, uint16_t selector, uint8_t flags) {
     idt[vector].base_low  = (uint16_t)(handler & 0xFFFFU);
     idt[vector].selector  = selector;
@@ -42,28 +38,22 @@ static void idt_set_gate(uint8_t vector, uint32_t handler, uint16_t selector, ui
     idt[vector].base_high = (uint16_t)((handler >> 16) & 0xFFFFU);
 }
 
+/* Remap IRQ0-15 to INT 32-47 and unmask IRQ0 (timer) only */
 static void pic_remap(void) {
-    // start PIC setup
-    outb(PIC1_CMD, 0x11);
-    outb(PIC2_CMD, 0x11);
-
-    // move hardware IRQs to 32-47 so they do not clash with CPU exceptions
-    outb(PIC1_DATA, 0x20);
-    outb(PIC2_DATA, 0x28);
-
-    // set master/slave PIC wiring and 8086 mode
-    outb(PIC1_DATA, 0x04);
+    outb(PIC1_CMD,  0x11); /* ICW1: start PIC init */
+    outb(PIC2_CMD,  0x11);
+    outb(PIC1_DATA, 0x20); /* ICW2: master offset = INT 32 */
+    outb(PIC2_DATA, 0x28); /* ICW2: slave offset  = INT 40 */
+    outb(PIC1_DATA, 0x04); /* ICW3: slave on IRQ2 */
     outb(PIC2_DATA, 0x02);
-    outb(PIC1_DATA, 0x01);
+    outb(PIC1_DATA, 0x01); /* ICW4: 8086 mode */
     outb(PIC2_DATA, 0x01);
 
-    // allow only timer interrupt (IRQ0) and block all other IRQs
-    outb(PIC1_DATA, 0xFE);
-    outb(PIC2_DATA, 0xFF);
+    outb(PIC1_DATA, 0xFE); /* Unmask only IRQ0 */
+    outb(PIC2_DATA, 0xFF); /* Mask all slave IRQs */
 }
 
-// ---- timer setup and handler ----
-
+/* Install IDT, remap PIC, and start PIT channel 0 at frequency_hz */
 void idt_timer_init(uint32_t frequency_hz) {
     uint16_t code_seg;
     __asm__ volatile ("mov %%cs, %0" : "=r"(code_seg));
@@ -73,26 +63,23 @@ void idt_timer_init(uint32_t frequency_hz) {
     }
 
     pic_remap();
-
-    // connect IRQ0 (vector 32) to our timer stub
-    idt_set_gate(32, (uint32_t)irq0_stub, code_seg, 0x8E);
+    idt_set_gate(32, (uint32_t)irq0_stub, code_seg, 0x8E); /* IRQ0 -> INT 32 */
 
     idt_descriptor.limit = (uint16_t)(sizeof(idt) - 1);
     idt_descriptor.base  = (uint32_t)&idt;
     __asm__ volatile ("lidt %0" : : "m"(idt_descriptor));
 
-    // set PIT timer speed (default 100 Hz = every 10 ms)
     if (frequency_hz == 0) {
         frequency_hz = 100;
     }
     uint32_t divisor = PIT_BASE_HZ / frequency_hz;
-    outb(PIT_CMD, 0x36);
+    outb(PIT_CMD, 0x36);                        /* Ch0, lobyte/hibyte, rate generator */
     outb(PIT_CH0, (uint8_t)(divisor & 0xFFU));
     outb(PIT_CH0, (uint8_t)((divisor >> 8) & 0xFFU));
 }
 
 void timer_irq_handler(void) {
-    // tell PIC the interrupt is done before switching process
+    /* Send EOI to PIC1 (0x20) before scheduler switches stack */
     outb(PIC1_CMD, 0x20);
     sched_on_tick();
 }
