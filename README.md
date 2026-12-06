@@ -9,9 +9,9 @@
 |------|------|-----------|---------------------|
 | 2203154 | A B M Risalat | Process Manager | Process table (`proc_table[16]`), state transition (`proc_set_state()`), and utilities (`proc_print_table()`, `ps`) |
 | 2203163 | Niyaj Morshadin | Process Manager | Process lifecycle (`proc_init()`, `proc_create()`, `process_wrapper()`, `proc_terminate()`, `proc_exit()`, `spawn`/`kill`/`clean`) |
-| 2203172 | Soyeb Azam Sifat | Scheduler | 8259 PIC/IDT, 100 Hz PIT timer (`idt.c`, `interrupts.S`), `switch_context()` (`context_switch.S`), and `irq_save()`/`irq_restore()` |
+| 2203172 | Soyeb Azam Sefat | Scheduler | 8259 PIC/IDT, 100 Hz PIT timer (`idt.c`, `interrupts.S`), `switch_context()` (`context_switch.S`), and `irq_save()`/`irq_restore()` |
 | 2203173 | Md. Newaj Sharif | Scheduler | Round-Robin policy (`choose_next_process()`, `run_scheduler()`), `sched_on_tick()`, configurable quantum (`sched_set_quantum()`), and `demo_rr`/`quantum`/`ticks` |
-| 2203174 | Shemanto Debnath | Memory Manager | Fixed-block kernel heap (`heap_used[64]`, `kmalloc()`, `kfree()`) and stats (`mem_get_stats()`, `mem_print_stats()`) |
+| 2203174 | Shemanta Debnath | Memory Manager | Fixed-block kernel heap (`heap_used[64]`, `kmalloc()`, `kfree()`) and stats (`mem_get_stats()`, `mem_print_stats()`) |
 | 2203181 | Binoy Kumar Chakma | Memory Manager | Physical memory layout after `__kernel_end` (`align_up()`, `mem_init()`) and 4 KB stack pool (`mem_alloc_stack()`, `mem_free_stack()`) |
 
 ---

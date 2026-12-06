@@ -1,7 +1,7 @@
 .section .text
 .global switch_context
 
-/* 32-bit x86 context switch (2203172 - Sifat)
+/* 32-bit x86 context switch (2203172 - Sefat)
  * void switch_context(uint32_t** old_esp, uint32_t* new_esp)
  */
 switch_context:

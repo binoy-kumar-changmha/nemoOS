@@ -94,7 +94,7 @@ static void cmd_help(void) {
 static void cmd_memtest(void) {
     serial_puts("Running Memory Manager test...\n");
 
-    // Allocate 3 heap blocks (Shemanto Debnath)
+    // Allocate 3 heap blocks (Shemanta Debnath)
     void* first  = kmalloc(128);
     void* second = kmalloc(256);
     void* third  = kmalloc(512);
